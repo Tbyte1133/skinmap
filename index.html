@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkinMap: skin temperature on a 3D body</title>
+<meta name="description" content="Map skin temperature onto a 3D body. Place or paint regions, load CSV or Excel time series, play them back, compute mean skin temperature, and export a figure.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 30 30" aria-hidden="true"><defs><linearGradient id="mk" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#3B4CC0"/><stop offset=".5" stop-color="#DDDDDD"/><stop offset="1" stop-color="#B40426"/></linearGradient></defs><rect x="0.5" y="0.5" width="29" height="29" rx="5" fill="#EEF2F6" stroke="#D3DAE3"/><circle cx="15" cy="7.5" r="3" fill="url(#mk)"/><path d="M10 12.5h10l-1.2 7.5h-1.6l-.7 6.5h-3l-.7-6.5h-1.6z" fill="url(#mk)"/></svg>
+    <div>
+      <h1>SkinMap</h1>
+      <p>Skin temperature on a 3D body, from your own data.</p>
+    </div>
+  </div>
+  <div class="bar-right">
+    <button class="btn" id="example">Try the example trial</button>
+    <div class="seg" role="radiogroup" aria-label="Body">
+      <button role="radio" aria-checked="true" data-body="male">Male</button>
+      <button role="radio" aria-checked="false" data-body="female">Female</button>
+    </div>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="panel" aria-label="Controls">
+    <section class="step">
+      <h2><span class="n">1</span>Regions</h2>
+      <div class="row">
+        <button class="btn" id="add-presets" aria-expanded="false">Add standard sites</button>
+        <button class="btn tool" id="tool-point" aria-pressed="false">Click to place</button>
+        <button class="btn tool" id="tool-paint" aria-pressed="false">Paint a region</button>
+      </div>
+      <div class="presets" id="presets" hidden>
+        <div class="row tight">
+          <button class="btn quiet" data-set="iso8">ISO 9886, 8 sites</button>
+          <button class="btn quiet" data-set="ramanathan4">Ramanathan, 4 sites</button>
+          <button class="btn quiet" data-set="all">All</button>
+        </div>
+        <div id="preset-list"></div>
+        <button class="btn primary" id="presets-add">Add selected sites</button>
+      </div>
+      <div class="brush" id="brush" hidden>
+        <label class="field">Brush size <output id="brush-out">4 cm</output>
+          <input type="range" id="brush-size" min="1" max="12" value="4">
+        </label>
+        <label class="check"><input type="checkbox" id="erase"> Erase instead of paint</label>
+      </div>
+      <p class="hint" id="tool-hint">Drag to turn the body. Scroll to zoom.</p>
+      <ul class="regions" id="regions"></ul>
+    </section>
+
+    <section class="step">
+      <h2><span class="n">2</span>Data</h2>
+      <div class="row">
+        <label class="btn primary file">Load CSV or Excel<input type="file" id="file" accept=".csv,.tsv,.txt,.xlsx"></label>
+        <button class="btn quiet" id="data-clear" hidden>Remove data</button>
+      </div>
+      <div id="data-info" class="data-info" hidden>
+        <p class="file-name" id="file-name"></p>
+        <label class="field" id="sheet-wrap" hidden>Sheet <select id="sheet"></select></label>
+        <div class="row tight">
+          <label class="field grow">Time column <select id="time-col"></select></label>
+          <label class="field narrow">Unit <select id="time-unit"><option value="s">s</option><option value="min">min</option><option value="h">h</option><option value="index">row</option></select></label>
+        </div>
+        <p class="hint" id="map-summary"></p>
+        <button class="btn" id="create-from-cols" hidden>Add sites for unmatched columns</button>
+      </div>
+      <p class="hint" id="data-hint">One column per site, one row per time point. Pick a column for each region in the list above.</p>
+    </section>
+
+    <section class="step">
+      <h2><span class="n">3</span>Colour</h2>
+      <div class="seg wide" role="radiogroup" aria-label="Fill">
+        <button role="radio" aria-checked="false" data-mode="solid">Measured regions</button>
+        <button role="radio" aria-checked="true" data-mode="smooth">Smooth across skin</button>
+      </div>
+      <p class="hint" id="mode-hint"></p>
+      <label class="field">Colour map <select id="cmap"></select></label>
+      <div class="row tight">
+        <label class="field grow">Min °C <input type="number" id="cmin" step="0.5" value="28"></label>
+        <label class="field grow">Max °C <input type="number" id="cmax" step="0.5" value="38"></label>
+        <button class="btn" id="fit">Fit to data</button>
+      </div>
+      <label class="check"><input type="checkbox" id="show-labels" checked> Show labels on the body</label>
+    </section>
+
+    <section class="step">
+      <h2><span class="n">4</span>Mean skin temperature</h2>
+      <label class="field">Formula <select id="formula"><option value="">None</option></select></label>
+      <div id="roles"></div>
+      <p class="hint" id="formula-cite"></p>
+    </section>
+
+    <section class="step">
+      <h2><span class="n">5</span>Figure</h2>
+      <label class="field">Title <input type="text" id="fig-title" placeholder="Optional"></label>
+      <label class="check"><input type="checkbox" id="fig-back" checked> Front and back</label>
+      <label class="check"><input type="checkbox" id="fig-labels" checked> Label sites with their values</label>
+      <div class="row">
+        <button class="btn primary" id="export-png">Download PNG</button>
+        <button class="btn" id="export-svg">Download SVG</button>
+      </div>
+    </section>
+  </aside>
+
+  <main class="stage-col">
+    <div class="stage" id="stage">
+      <div class="views" role="group" aria-label="View">
+        <button data-view="front">Front</button><button data-view="back">Back</button><button data-view="left">Left</button><button data-view="right">Right</button>
+      </div>
+      <div class="readout" id="readout" hidden>
+        <span class="r-label" id="readout-label"></span>
+        <span class="r-value" id="readout-value"></span>
+      </div>
+      <div class="legend" id="legend" aria-hidden="true"></div>
+      <div class="labels" id="labels"></div>
+      <div class="hover" id="hover" hidden></div>
+    </div>
+    <div class="timeline" id="timeline" hidden>
+      <button class="play" id="play" aria-label="Play">
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path id="play-icon" d="M6 4l10 6-10 6z" fill="currentColor"/></svg>
+      </button>
+      <div class="track" id="track">
+        <svg id="spark" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Time">
+      </div>
+      <output class="time" id="time">0:00</output>
+      <label class="speed">Speed
+        <select id="speed"><option value="1">1×</option><option value="10">10×</option><option value="30">30×</option><option value="60" selected>60×</option><option value="300">300×</option></select>
+      </label>
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>

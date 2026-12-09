@@ -1,0 +1,14 @@
+{
+  "name": "skinmap",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Skin temperature on a 3D body: regions, CSV/Excel time series, playback, mean skin temperature and figure export. Runs in the browser.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node tests/core.test.js",
+    "start": "npx serve .",
+    "bodies": "python tools/make_bodies.py"
+  },
+  "engines": { "node": ">=18" }
+}

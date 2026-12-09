@@ -24,6 +24,7 @@ export const MAPS = {
 };
 
 export const NEUTRAL = [214, 219, 226]; // skin with no value
+export const BLACKOUT = [38, 42, 50];  // skin with no value, blacked out
 
 /** t in 0..1 -> [r, g, b] 0..255 */
 export function sample(mapKey, t) {

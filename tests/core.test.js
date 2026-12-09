@@ -9,6 +9,8 @@ import { FORMULAS, autoAssign, compute, weightsSum } from '../src/core/mst.js';
 import { BODIES } from '../src/bodies.js';
 import { decodeBody, PRESET_KEYS } from '../src/core/body.js';
 import { spread, buildFigure } from '../src/figure.js';
+import { mirrorPlan } from '../src/core/mirror.js';
+import { mirrorKey, siteVertex } from '../src/core/body.js';
 
 let failures = 0;
 const tests = [];
@@ -143,6 +145,41 @@ test('figure: labels never overlap and stay inside the panel; SVG is well formed
   const f = buildFigure({ title: 'A & B', lines: ['x'], panels: [{ label: 'Front', url: 'data:,', width: 600, height: 1080, points: [{ x: 100, y: 200, text: 'Chest <L>' }] }], scale: { map: 'coolwarm', min: 30, max: 36 } });
   assert.ok(f.svg.startsWith('<svg') && f.svg.endsWith('</svg>') && !/NaN|undefined/.test(f.svg));
   assert.ok(f.svg.includes('A &amp; B') && f.svg.includes('Chest &lt;L&gt;'));
+});
+
+test('mirror map: symmetric body, left sites map onto right sites', () => {
+  const b = decodeBody(BODIES.male);
+  let fixed = 0;
+  for (let v = 0; v < b.mirror.length; v++) if (b.mirror[b.mirror[v]] === v) fixed++;
+  assert.ok(fixed / b.mirror.length > 0.98, `mirror of mirror returns home for ${(100 * fixed / b.mirror.length).toFixed(1)}%`);
+  const P = b.positions;
+  for (const k of PRESET_KEYS.filter(k => k.endsWith('_L'))) {
+    const m = b.mirror[siteVertex('male', k)], r = siteVertex('male', mirrorKey(k));
+    const d = Math.hypot(P[3 * m] - P[3 * r], P[3 * m + 1] - P[3 * r + 1], P[3 * m + 2] - P[3 * r + 2]);
+    assert.ok(d < 0.03, `${k}: mirrored site is ${(d * 100).toFixed(1)} cm from ${mirrorKey(k)}`);
+  }
+});
+
+test('mirror plan: copies only one-sided measured sites, never midline or already-paired ones', () => {
+  const b = decodeBody(BODIES.male);
+  const site = k => ({ id: k, kind: 'site', siteKey: k, vertex: siteVertex('male', k), radius: 0.05, measured: true });
+  const regions = [site('calf_L'), site('chest_L'), site('chest_R'), site('forehead'), { ...site('thigh_R'), measured: false }];
+  const plan = mirrorPlan(regions, b, k => siteVertex('male', k), k => k);
+  assert.deepEqual(plan.map(p => p.siteKey).sort(), ['calf_R']);
+  const mid = { id: 'p', kind: 'point', vertex: siteVertex('male', 'forehead'), radius: 0.05, measured: true };
+  const off = { id: 'q', kind: 'point', vertex: siteVertex('male', 'hand_L'), radius: 0.05, measured: true };
+  const plan2 = mirrorPlan([mid, off], b, k => siteVertex('male', k), k => k);
+  assert.deepEqual(plan2.map(p => p.sourceId), ['q']);
+});
+
+test('smooth spread limit leaves distant skin unmeasured', () => {
+  const b = decodeBody(BODIES.male);
+  const g = buildGraph(b.positions, b.indices);
+  const regs = [{ dist: geodesic(g, [siteVertex('male', 'chest_L')]), radius: 0.05, core: 0 }];
+  const all = vertexValues(g.n, regs, [35], 'smooth');
+  const near = vertexValues(g.n, regs, [35], 'smooth', { maxDist: 0.2 });
+  assert.ok(all.every(Number.isFinite));
+  assert.ok(Number.isNaN(near[siteVertex('male', 'foot_L')]) && near[siteVertex('male', 'chest_L')] === 35);
 });
 
 for (const [name, fn] of tests) {

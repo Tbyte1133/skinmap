@@ -79,7 +79,8 @@ export function geodesic(graph, sources, maxDist = Infinity) {
  *   'solid'  each vertex inside a region takes that region's value (nearest region wins where
  *            regions overlap); everything else is NaN (drawn as neutral skin)
  *   'smooth' inverse-distance weighting along the skin (power 2) from every region with a value,
- *            so the whole body is coloured; within a region the value is exact
+ *            so the whole body is coloured; within a region the value is exact.
+ *            opts.maxDist limits how far along the skin values spread (default: whole body)
  * Returns Float32Array (NaN = no value).
  */
 export function vertexValues(n, regions, values, mode, opts = {}) {
@@ -87,29 +88,38 @@ export function vertexValues(n, regions, values, mode, opts = {}) {
   const live = [];
   for (let r = 0; r < regions.length; r++) if (Number.isFinite(values[r]) && regions[r].dist) live.push(r);
   if (!live.length) return out;
+  // opts.alpha (optional Float32Array): 1 well inside the coloured area, falling to 0 over the last
+  // `fade` metres at its edge, so the border with uncoloured skin is smooth instead of stepped
+  const alpha = opts.alpha, fade = opts.fade ?? 0.012;
+  if (alpha) alpha.fill(0);
   if (mode === 'solid') {
     const best = new Float32Array(n).fill(Infinity);
     for (const r of live) {
       const { dist, radius } = regions[r];
+      const edge = radius > 0 ? Math.min(fade, radius * 0.5) : 0;
       for (let v = 0; v < n; v++) {
         const d = dist[v];
         if (d <= radius && d < best[v]) { best[v] = d; out[v] = values[r]; }
+        if (alpha && d <= radius) alpha[v] = Math.max(alpha[v], edge > 0 ? Math.min(1, (radius - d) / edge + 0.25) : 1);
       }
     }
     return out;
   }
   const p = opts.power || 2;
   const eps = 1e-4;
+  const reach = opts.maxDist ?? Infinity; // skin further than this from every site stays unmeasured
   for (let v = 0; v < n; v++) {
-    let num = 0, den = 0, exact = NaN;
+    let num = 0, den = 0, exact = NaN, near = Infinity;
     for (const r of live) {
       const d = regions[r].dist[v];
+      if (d < near) near = d;
       if (!(d < Infinity)) continue;
       if (d <= (regions[r].core || 0)) { exact = values[r]; break; }
       const w = 1 / Math.pow(d + eps, p);
       num += w * values[r]; den += w;
     }
-    out[v] = Number.isFinite(exact) ? exact : den > 0 ? num / den : NaN;
+    out[v] = Number.isFinite(exact) ? exact : den > 0 && near <= reach ? num / den : NaN;
+    if (alpha && Number.isFinite(out[v])) alpha[v] = Number.isFinite(reach) ? Math.min(1, (reach - near) / (fade * 2) + 0.25) : 1;
   }
   return out;
 }

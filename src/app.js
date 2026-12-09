@@ -3,7 +3,8 @@ import { Viewer, toLinear } from './viewer.js';
 import { BODIES } from './bodies.js';
 import { decodeBody, PRESET_KEYS, PRESET_LABELS, PRESET_GROUPS, siteVertex, makeVertexMapper } from './core/body.js';
 import { buildGraph, geodesic, vertexValues } from './core/surface.js';
-import { MAPS, sample, cssColour, colourFor, ticks, NEUTRAL } from './core/colour.js';
+import { MAPS, sample, cssColour, colourFor, ticks, NEUTRAL, BLACKOUT } from './core/colour.js';
+import { mirrorPlan } from './core/mirror.js';
 import { FORMULAS, autoAssign, compute } from './core/mst.js';
 import { parseDelimited, buildTable, valueColumns, autoMatch, presetForHeader } from './core/data.js';
 import { readXlsx } from './core/xlsx.js';
@@ -28,6 +29,10 @@ const st = {
   formula: '', assign: {},
   showLabels: true,
   vals: null,
+  unmeasured: 'grey',   // 'grey' | 'black'
+  mirror: false,        // copy one-sided sites to the other side
+  reach: Infinity,      // how far smooth colour spreads along the skin (m)
+  mirrors: [],
 };
 let nextId = 1;
 const bodies = {};
@@ -104,6 +109,24 @@ function removeRegion(id) {
   if (st.selected === id) st.selected = null;
   for (const k in st.assign) if (st.assign[k] === id) st.assign[k] = null;
 }
+
+function measured(r) { return !!(r.column && st.table) || Number.isFinite(r.manual); }
+
+/** Rebuild the mirrored copies (only when regions, sources or the body change). */
+function rebuildMirrors() {
+  if (!st.mirror) { st.mirrors = []; return; }
+  const body = bodyOf(st.sex);
+  const plans = mirrorPlan(st.regions.map(r => ({ ...r, measured: measured(r) })), body, k => siteVertex(st.sex, k), k => PRESET_LABELS[k]);
+  const old = new Map(st.mirrors.map(m => [m.key, m]));
+  st.mirrors = plans.map(p => {
+    const key = `${st.sex}:${p.sourceId}:${p.kind}:${p.kind === 'paint' ? p.vertices.size + ':' + [...p.vertices].slice(0, 8).join(',') : p.vertex}`;
+    const prev = old.get(key);
+    if (prev) return { ...prev, radius: p.radius };
+    const dist = geodesic(graph(), p.kind === 'paint' ? p.vertices : [p.vertex]);
+    return { ...p, key, dist, anchor: p.kind === 'paint' ? centreVertex(p.vertices) : p.vertex, mirrored: true };
+  });
+}
+const sourceOf = m => st.regions.find(r => r.id === m.sourceId);
 
 // ---------------------------------------------------------------- data
 function interp(col, t) {
@@ -217,15 +240,20 @@ function buildLut() {
   lutKey = k;
 }
 const NEU = NEUTRAL.map(toLinear);
+const BLK = BLACKOUT.map(toLinear);
 const SEL = [toLinear(210), toLinear(69), toLinear(106)];
 
 let rgb = null;
 function recolour() {
   const body = bodyOf(st.sex);
   const n = body.positions.length / 3;
-  const fields = st.regions.map(r => ({ dist: r.dist, radius: r.kind === 'paint' ? 0 : r.radius, core: 0 }));
-  const values = st.regions.map(r => valueOf(r));
-  st.vals = vertexValues(n, fields, values, st.mode);
+  const all = [...st.regions, ...st.mirrors];
+  const fields = all.map(r => ({ dist: r.dist, radius: r.kind === 'paint' ? 0 : r.radius, core: 0 }));
+  const values = all.map(r => (r.mirrored ? (sourceOf(r) ? valueOf(sourceOf(r)) : NaN) : valueOf(r)));
+  if (!recolour.alpha || recolour.alpha.length !== n) recolour.alpha = new Float32Array(n);
+  const alpha = recolour.alpha;
+  st.vals = vertexValues(n, fields, values, st.mode, { maxDist: st.reach, alpha });
+  const none = st.unmeasured === 'black' ? BLK : NEU;
   buildLut();
   if (!rgb || rgb.length !== n * 3) rgb = new Float32Array(n * 3);
   const { min, max } = st.scale;
@@ -234,8 +262,9 @@ function recolour() {
     const x = st.vals[v];
     if (Number.isFinite(x)) {
       const i = Math.max(0, Math.min(255, Math.round(((x - min) / span) * 255)));
-      rgb[3 * v] = LUT[3 * i]; rgb[3 * v + 1] = LUT[3 * i + 1]; rgb[3 * v + 2] = LUT[3 * i + 2];
-    } else { rgb[3 * v] = NEU[0]; rgb[3 * v + 1] = NEU[1]; rgb[3 * v + 2] = NEU[2]; }
+      const a = alpha[v], b = 1 - a;
+      rgb[3 * v] = LUT[3 * i] * a + none[0] * b; rgb[3 * v + 1] = LUT[3 * i + 1] * a + none[1] * b; rgb[3 * v + 2] = LUT[3 * i + 2] * a + none[2] * b;
+    } else { rgb[3 * v] = none[0]; rgb[3 * v + 1] = none[1]; rgb[3 * v + 2] = none[2]; }
   }
   // show the painted region being edited
   const sel = st.regions.find(r => r.id === st.selected);
@@ -247,6 +276,7 @@ function recolour() {
 
 // ---------------------------------------------------------------- rendering the UI
 function renderAll() {
+  rebuildMirrors();
   recolour();
   renderRegions();
   renderMarkers();
@@ -346,7 +376,10 @@ function select(id, keepFocus) {
 }
 
 function renderMarkers() {
-  viewer.setMarkers(st.regions.filter(r => r.kind !== 'paint').map(r => ({ vertex: r.vertex, selected: r.id === st.selected })));
+  viewer.setMarkers([
+    ...st.regions.filter(r => r.kind !== 'paint').map(r => ({ vertex: r.vertex, selected: r.id === st.selected })),
+    ...st.mirrors.filter(m => m.kind !== 'paint').map(m => ({ vertex: m.vertex, mirrored: true })),
+  ]);
 }
 
 let labelEls = [];
@@ -356,16 +389,19 @@ function renderLabels(rebuild) {
     box.innerHTML = '';
     labelEls = [];
     if (st.showLabels) {
-      for (const r of st.regions) {
+      for (const r of [...st.regions, ...st.mirrors]) {
         if (r.anchor == null) continue;
         const el = document.createElement('div');
-        el.className = 'lab' + (r.id === st.selected ? ' sel' : '');
+        el.className = 'lab' + (r.id != null && r.id === st.selected ? ' sel' : '') + (r.mirrored ? ' mir' : '');
         box.appendChild(el);
         labelEls.push({ el, r });
       }
     }
   }
-  for (const { el, r } of labelEls) el.innerHTML = `${esc(r.name)}<b>${Number.isFinite(valueOf(r)) ? valueOf(r).toFixed(1) : ''}</b>`;
+  for (const { el, r } of labelEls) {
+    const v = r.mirrored ? (sourceOf(r) ? valueOf(sourceOf(r)) : NaN) : valueOf(r);
+    el.innerHTML = `${esc(r.name)}<b>${Number.isFinite(v) ? v.toFixed(1) : ''}</b>${r.mirrored ? '<i>mirrored</i>' : ''}`;
+  }
   placeLabels();
 }
 function placeLabels() {
@@ -384,9 +420,12 @@ function renderLegend() {
   const tk = ticks(min, max, 5);
   $('legend').innerHTML = `<span class="unit">°C</span><span class="bar" style="background:linear-gradient(${stops.join(',')})"></span>` +
     `<span class="ticks">${tk.map(t => `<span style="top:${(1 - (t - min) / (max - min)) * 100}%">${Number.isInteger(t) ? t : t.toFixed(1)}</span>`).join('')}</span>`;
-  $('mode-hint').textContent = st.mode === 'smooth'
+  const none = st.unmeasured === 'black' ? 'Dark' : 'Grey';
+  $('mode-hint').textContent = (st.mode === 'smooth'
     ? 'Colour between sites is interpolated along the skin. Only the sites themselves are measured.'
-    : 'Only measured regions are coloured. Grey skin has no data.';
+    : `Only measured regions are coloured. ${none} skin has no data.`) +
+    (st.mirror ? ` ${st.mirrors.length ? `${st.mirrors.length} site${st.mirrors.length === 1 ? '' : 's'} mirrored from the other side (hollow markers).` : 'Nothing to mirror: every measured site already has its pair, or sits on the midline.'}` : '');
+  $('reach-wrap').hidden = st.mode !== 'smooth';
 }
 
 function renderData() {
@@ -597,8 +636,8 @@ function hoverAt(e) {
     if (!hit || !st.vals) { h.hidden = true; return; }
     const v = st.vals[hit.vertex];
     if (!Number.isFinite(v)) { h.hidden = true; return; }
-    const inside = st.regions.find(r => r.dist && r.dist[hit.vertex] <= (r.kind === 'paint' ? 0 : r.radius));
-    h.textContent = `${v.toFixed(1)} °C${inside ? `, ${inside.name}` : st.mode === 'smooth' ? ', interpolated' : ''}`;
+    const inside = [...st.regions, ...st.mirrors].find(r => r.dist && r.dist[hit.vertex] <= (r.kind === 'paint' ? 0 : r.radius));
+    h.textContent = `${v.toFixed(1)} °C${inside ? `, ${inside.name}${inside.mirrored ? ' (mirrored)' : ''}` : st.mode === 'smooth' ? ', interpolated' : ''}`;
     const rect = $('stage').getBoundingClientRect();
     h.style.left = `${e.clientX - rect.left}px`; h.style.top = `${e.clientY - rect.top}px`;
     h.hidden = false;
@@ -645,31 +684,37 @@ function renderPresetList() {
 // ---------------------------------------------------------------- export
 function figureSpec() {
   const views = $('fig-back').checked ? ['front', 'back'] : ['front'];
-  const stills = views.map(v => viewer.still(v, 600, 1080));
+  const body = bodyOf(st.sex);
+  const H = 1080, W = Math.round(H * (body.width * 1.1) / (body.height * 1.08)); // fit the arms
+  const stills = views.map(v => viewer.still(v, W, H));
   const panels = views.map((v, i) => ({ label: v === 'front' ? 'Front' : 'Back', url: stills[i].url, width: stills[i].width, height: stills[i].height, points: [] }));
   if ($('fig-labels').checked) {
     // each site is labelled once, on the view that faces it best (sides like the hand sit near the edge)
-    for (const r of st.regions.filter(x => x.anchor != null)) {
+    for (const r of [...st.regions, ...st.mirrors].filter(x => x.anchor != null)) {
       const ps = stills.map(s => s.project(r.anchor));
       let best = 0;
       ps.forEach((p, i) => { if (p.dot > ps[best].dot) best = i; });
       if (ps[best].dot < -0.25) continue;
-      const val = valueOf(r);
-      panels[best].points.push({ x: ps[best].x, y: ps[best].y, text: `${r.name}${Number.isFinite(val) ? `  ${val.toFixed(1)}` : ''}` });
+      const val = r.mirrored ? (sourceOf(r) ? valueOf(sourceOf(r)) : NaN) : valueOf(r);
+      panels[best].points.push({ x: ps[best].x, y: ps[best].y, mirrored: !!r.mirrored,
+        text: `${r.name}${Number.isFinite(val) ? `  ${val.toFixed(1)}` : ''}${r.mirrored ? ' (mirrored)' : ''}` });
     }
   }
   const lines = [];
   if (st.table) lines.push(`At ${timeLabel()}${st.fileName ? `, from ${st.fileName}` : ''}`);
   const v = tsk();
   if (st.formula && Number.isFinite(v)) lines.push(`Mean skin temperature (${FORMULAS[st.formula].name}): ${v.toFixed(2)} °C`);
+  const notes = [st.mode === 'smooth'
+    ? `Colour between sites is interpolated along the skin (inverse-distance weighting${Number.isFinite(st.reach) ? `, up to ${Math.round(st.reach * 100)} cm from a site` : ''}).`
+    : 'Only measured regions are coloured.'];
+  if (st.mirrors.length) notes.push('Hollow markers are mirrored from the opposite side, not measured.');
+  notes.push(`${st.unmeasured === 'black' ? 'Dark' : 'Grey'} skin has no data. Body: MakeHuman (CC0).`);
   return {
     title: $('fig-title').value.trim(),
     lines,
     panels,
     scale: { ...st.scale, unit: '°C' },
-    note: st.mode === 'smooth'
-      ? 'Colour between labelled sites is interpolated along the skin (inverse-distance weighting); only labelled sites are measured.'
-      : 'Only measured regions are coloured; grey skin has no data.',
+    note: notes.join(' '),
   };
 }
 
@@ -728,6 +773,13 @@ function setMode(m) {
 
 document.querySelectorAll('[data-body]').forEach(b => b.addEventListener('click', () => switchBody(b.dataset.body)));
 document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => { setMode(b.dataset.mode); recolour(); renderLegend(); }));
+document.querySelectorAll('[data-unmeasured]').forEach(b => b.addEventListener('click', () => {
+  st.unmeasured = b.dataset.unmeasured;
+  document.querySelectorAll('[data-unmeasured]').forEach(x => x.setAttribute('aria-checked', String(x === b)));
+  recolour(); renderLegend();
+}));
+$('mirror').addEventListener('change', e => { st.mirror = e.target.checked; renderAll(); });
+$('reach').addEventListener('change', e => { st.reach = e.target.value ? +e.target.value : Infinity; recolour(); renderLegend(); });
 document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => viewer.setView(b.dataset.view)));
 $('example').addEventListener('click', loadExample);
 

@@ -18,7 +18,8 @@ export function decodeBody(entry) {
     positions[i] = m.min[a] + (q[i] / 65535) * (m.max[a] - m.min[a]);
   }
   const indices = Uint32Array.from(new Uint16Array(bytes(m.indices)));
-  return { positions, indices, min: m.min, max: m.max, height: m.max[1] - m.min[1] };
+  const mirror = m.mirror ? new Uint16Array(bytes(m.mirror)) : null;
+  return { positions, indices, mirror, min: m.min, max: m.max, height: m.max[1] - m.min[1], width: m.max[0] - m.min[0] };
 }
 
 export const PRESET_KEYS = BODIES.male.sites.map(s => s.key);
@@ -36,11 +37,20 @@ export function siteVertex(sex, key) {
   return s ? s.vertex : -1;
 }
 
+/** The mirrored counterpart of a preset site key: chest_L <-> chest_R; midline sites have none. */
+export function mirrorKey(key) {
+  if (/_L$/.test(key)) return key.slice(0, -1) + 'R';
+  if (/_R$/.test(key)) return key.slice(0, -1) + 'L';
+  return null;
+}
+
 /**
  * Map vertices from one body to the other by position, after scaling for height, so clicked
  * points and painted regions follow a body switch. Uses a coarse spatial grid for speed.
  */
 export function makeVertexMapper(from, to) {
+  // both built-in bodies come from the same MakeHuman base mesh, so vertex v is the same spot on each
+  if (from.positions.length === to.positions.length) return v => v;
   const sy = to.height / from.height;
   const cell = 0.03;
   const grid = new Map();

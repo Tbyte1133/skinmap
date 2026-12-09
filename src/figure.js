@@ -8,6 +8,14 @@ function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function wrapNote(text, maxChars) {
+  const words = text.split(' '), lines = [];
+  let cur = '';
+  for (const w of words) { if ((cur + ' ' + w).trim().length > maxChars && cur) { lines.push(cur); cur = w; } else cur = (cur + ' ' + w).trim(); }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
 /** Spread label y positions so none are closer than `gap`, keeping them inside [top, bottom]. */
 export function spread(ys, gap, top, bottom) {
   const order = ys.map((y, i) => [y, i]).sort((a, b) => a[0] - b[0]);
@@ -33,17 +41,21 @@ export function spread(ys, gap, top, bottom) {
  * }
  */
 export function buildFigure(spec) {
-  const imgW = 250;
-  const colW = spec.panels.some(p => p.points.length) ? 118 : 16;
-  const panelW = colW + imgW + colW;
   const p0 = spec.panels[0];
-  const imgH = Math.round(imgW * p0.height / p0.width);
+  const imgH = 470;
+  const imgW = Math.round(imgH * p0.width / p0.height);
+  // label columns as wide as the longest label (Arial 10.5 px averages about 5.6 px a character)
+  const longest = Math.max(0, ...spec.panels.flatMap(p => p.points.map(q => q.text.length)));
+  const colW = longest ? Math.max(90, Math.ceil(longest * 5.6) + 22) : 16;
+  const panelW = colW + imgW + colW;
   const titleH = spec.title ? 30 : 0;
   const capH = (spec.lines || []).length * 16 + (spec.lines && spec.lines.length ? 8 : 0);
   const top = 18 + titleH + capH + 18;
   const barW = 14, barX = 18 + spec.panels.length * panelW + 22;
-  const W = barX + barW + 56;
-  const H = top + imgH + (spec.note ? 34 : 16);
+  const W0 = barX + barW + 56;
+  const noteLines = spec.note ? wrapNote(spec.note, Math.floor((W0 - 36) / 5.6)) : [];
+  const W = Math.max(barX + barW + 56, 0);
+  const H = top + imgH + (noteLines.length ? 18 + noteLines.length * 14 : 16);
   const o = [];
   o.push(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="${FONT}" fill="${INK}">`);
   o.push(`<rect width="${W}" height="${H}" fill="#ffffff"/>`);
@@ -63,7 +75,9 @@ export function buildFigure(spec) {
       group.forEach((q, i) => {
         const lx = side === 'left' ? ix - 6 : ix + imgW + 6;
         o.push(`<path d="M${q.sx.toFixed(1)} ${q.sy.toFixed(1)}L${(side === 'left' ? ix + 4 : ix + imgW - 4).toFixed(1)} ${ys[i].toFixed(1)}H${lx}" fill="none" stroke="${LEAD}" stroke-width="0.7"/>`);
-        o.push(`<circle cx="${q.sx.toFixed(1)}" cy="${q.sy.toFixed(1)}" r="2.2" fill="${INK}" stroke="#ffffff" stroke-width="0.8"/>`);
+        o.push(q.mirrored
+          ? `<circle cx="${q.sx.toFixed(1)}" cy="${q.sy.toFixed(1)}" r="2.4" fill="#ffffff" stroke="${INK}" stroke-width="0.9"/>`
+          : `<circle cx="${q.sx.toFixed(1)}" cy="${q.sy.toFixed(1)}" r="2.2" fill="${INK}" stroke="#ffffff" stroke-width="0.8"/>`);
         o.push(`<text x="${lx + (side === 'left' ? -3 : 3)}" y="${(ys[i] + 4).toFixed(1)}" text-anchor="${side === 'left' ? 'end' : 'start'}" font-size="10.5">${esc(q.text)}</text>`);
       });
     }
@@ -82,7 +96,7 @@ export function buildFigure(spec) {
     o.push(`<line x1="${barX + barW}" y1="${ty.toFixed(1)}" x2="${barX + barW + 4}" y2="${ty.toFixed(1)}" stroke="${INK}" stroke-width="0.6"/>`);
     o.push(`<text x="${barX + barW + 7}" y="${(ty + 3.8).toFixed(1)}" font-size="10.5">${Number.isInteger(t) ? t : t.toFixed(1)}</text>`);
   }
-  if (spec.note) o.push(`<text x="18" y="${H - 12}" font-size="10" fill="${SOFT}">${esc(spec.note)}</text>`);
+  noteLines.forEach((l, i) => o.push(`<text x="18" y="${top + imgH + 22 + i * 14}" font-size="10" fill="${SOFT}">${esc(l)}</text>`));
   o.push('</svg>');
   return { svg: o.join('\n'), width: W, height: H };
 }

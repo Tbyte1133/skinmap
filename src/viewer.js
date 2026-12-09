@@ -133,6 +133,13 @@ export class Viewer {
     if (!this.sphere) this.sphere = new THREE.SphereGeometry(1, 16, 12);
     for (const m of markers) {
       const pos = this.vertexPosition(m.vertex).add(this.vertexNormal(m.vertex).multiplyScalar(0.004));
+      if (m.mirrored) {
+        // hollow marker: a navy ring with a white centre, so copies never look measured
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.0055, 0.0095, 24), new THREE.MeshBasicMaterial({ color: 0x1E2A78, side: THREE.DoubleSide }));
+        const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0055, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+        for (const g of [ring, dot]) { g.position.copy(pos); g.lookAt(pos.clone().add(this.vertexNormal(m.vertex))); this.markers.add(g); }
+        continue;
+      }
       const ball = new THREE.Mesh(this.sphere, new THREE.MeshBasicMaterial({ color: m.selected ? 0xD2456A : 0x1E2A78 }));
       ball.scale.setScalar(m.selected ? 0.011 : 0.0075);
       ball.position.copy(pos);

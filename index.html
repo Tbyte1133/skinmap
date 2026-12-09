@@ -81,6 +81,16 @@
         <button role="radio" aria-checked="false" data-mode="solid">Measured regions</button>
         <button role="radio" aria-checked="true" data-mode="smooth">Smooth across skin</button>
       </div>
+      <label class="field" id="reach-wrap">Spread colour
+        <select id="reach"><option value="">Over the whole body</option><option value="0.3">Up to 30 cm from a site</option><option value="0.2">Up to 20 cm from a site</option><option value="0.1">Up to 10 cm from a site</option></select>
+      </label>
+      <div class="field">Skin with no data
+        <div class="seg wide" role="radiogroup" aria-label="Skin with no data">
+          <button role="radio" aria-checked="true" data-unmeasured="grey">Grey</button>
+          <button role="radio" aria-checked="false" data-unmeasured="black">Black out</button>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="mirror"> Mirror one-sided sites to the other side</label>
       <p class="hint" id="mode-hint"></p>
       <label class="field">Colour map <select id="cmap"></select></label>
       <div class="row tight">

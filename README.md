@@ -135,7 +135,9 @@ tools/make_bodies.py  builds src/bodies.js from MakeHuman
 vendor/three/         three.js r170 (MIT)
 ```
 
-I designed and built SkinMap with Claude as a pair programmer. The requirements (which sites, which formulas, what a figure must show) came from my own thermal physiology work, and the tests pin down the parts that matter scientifically.
+## Disclaimer
+
+SkinMap is for research and teaching. It is not a medical device: do not use it for diagnosis, for clinical decisions, or to judge heat safety during work or exercise. Colour between sites is interpolated, and mirrored sites are copies, so neither is a measurement. Only the sites themselves are measured. The bodies are generic MakeHuman figures and will not match a particular person's anatomy. The example trial is simulated data. Check mean skin temperature against your own calculation before you publish. Provided as is, with no warranty (see the MIT licence). SkinMap is not affiliated with or endorsed by ISO or the MakeHuman project.
 
 ## Also by me
 
